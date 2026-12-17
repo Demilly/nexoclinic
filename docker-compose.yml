@@ -1,0 +1,23 @@
+name: nexoclinica
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nexoclinica
+      POSTGRES_USER: nexoclinica
+      POSTGRES_PASSWORD: nexoclinica_dev
+      TZ: America/Fortaleza
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - pgdata_nexoclinica:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexoclinica -d nexoclinica"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata_nexoclinica:

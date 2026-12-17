@@ -1,0 +1,408 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PapelUsuario {
+  GESTOR
+  PROFISSIONAL
+  RECEPCAO
+  FINANCEIRO
+}
+
+enum SituacaoPaciente {
+  EM_TRATAMENTO
+  ATIVO
+  ALTA
+  INATIVO
+}
+
+enum TipoServico {
+  SESSAO_AVULSA
+  PACOTE
+  AVALIACAO
+}
+
+enum StatusPacote {
+  ATIVO
+  CONCLUIDO
+  CANCELADO
+}
+
+enum StatusAgendamento {
+  AGENDADO
+  CONFIRMADO
+  EM_ATENDIMENTO
+  CONCLUIDO
+  CANCELADO
+  FALTA
+}
+
+enum TipoProntuario {
+  AVALIACAO_INICIAL
+  EVOLUCAO
+  PROCEDIMENTO
+  DOCUMENTO
+  ALTA
+}
+
+enum TipoLancamento {
+  RECEITA
+  DESPESA
+}
+
+enum FormaPagamento {
+  PIX
+  CARTAO_CREDITO
+  CARTAO_DEBITO
+  BOLETO
+  DINHEIRO
+  TRANSFERENCIA
+  DEBITO_AUTOMATICO
+}
+
+enum StatusLancamento {
+  RECEBIDO
+  PAGO
+  A_RECEBER
+  VENCIDO
+  CANCELADO
+}
+
+enum TipoMovimentacaoEstoque {
+  ENTRADA
+  SAIDA
+  VENDA
+  AJUSTE
+}
+
+enum TipoDocumentoFiscal {
+  NFSE
+  NFE
+  NFCE
+}
+
+enum StatusDocumentoFiscal {
+  PENDENTE
+  PROCESSANDO
+  AUTORIZADA
+  REJEITADA
+  CANCELADA
+}
+
+model Clinica {
+  id                     String   @id @default(cuid())
+  nome                   String
+  cnpj                   String?
+  telefone               String?
+  email                  String?
+  especialidadePrincipal String   @default("Fisioterapia")
+  especialidadesAtivas   Json     @default("[\"Fisioterapia\"]")
+  configuracoes          Json     @default("{}")
+  nexofiscConectado      Boolean  @default(false)
+  nexofiscApiUrl         String?
+  criadoEm               DateTime @default(now())
+  atualizadoEm           DateTime @updatedAt
+
+  unidades      Unidade[]
+  usuarios      Usuario[]
+  profissionais Profissional[]
+  pacientes     Paciente[]
+  servicos      TratamentoServico[]
+  pacotes       Pacote[]
+  agendamentos  Agendamento[]
+  prontuarios   ProntuarioRegistro[]
+  lancamentos   LancamentoFinanceiro[]
+  produtos      Produto[]
+  movimentacoes EstoqueMovimentacao[]
+  documentos    DocumentoFiscal[]
+}
+
+model Unidade {
+  id        String   @id @default(cuid())
+  clinicaId String
+  nome      String
+  endereco  String?
+  telefone  String?
+  ativo     Boolean  @default(true)
+  criadoEm  DateTime @default(now())
+
+  clinica       Clinica                @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  salas         Sala[]
+  profissionais Profissional[]
+  pacientes     Paciente[]
+  pacotes       Pacote[]
+  agendamentos  Agendamento[]
+  prontuarios   ProntuarioRegistro[]
+  lancamentos   LancamentoFinanceiro[]
+  produtos      Produto[]
+  documentos    DocumentoFiscal[]
+
+  @@index([clinicaId])
+}
+
+model Sala {
+  id        String  @id @default(cuid())
+  unidadeId String
+  nome      String
+  ativo     Boolean @default(true)
+
+  unidade      Unidade       @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  agendamentos Agendamento[]
+
+  @@index([unidadeId])
+}
+
+model Usuario {
+  id              String       @id @default(cuid())
+  clinicaId       String
+  unidadePadraoId String?
+  nome            String
+  email           String       @unique
+  senhaHash       String
+  papel           PapelUsuario @default(GESTOR)
+  ativo           Boolean      @default(true)
+  criadoEm        DateTime     @default(now())
+
+  clinica Clinica @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId])
+}
+
+model Profissional {
+  id                    String   @id @default(cuid())
+  clinicaId             String
+  unidadeId             String
+  nome                  String
+  especialidade         String
+  registroConselho      String?
+  comissaoPercentual    Int      @default(40)
+  disponivelAgendamento Boolean  @default(true)
+  horariosJson          Json     @default("{}")
+  ativo                 Boolean  @default(true)
+  criadoEm              DateTime @default(now())
+
+  clinica      Clinica                @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade      Unidade                @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  pacientes    Paciente[]
+  pacotes      Pacote[]
+  agendamentos Agendamento[]
+  prontuarios  ProntuarioRegistro[]
+  lancamentos  LancamentoFinanceiro[]
+
+  @@index([clinicaId, unidadeId])
+}
+
+model Paciente {
+  id                      String           @id @default(cuid())
+  clinicaId               String
+  unidadeId               String
+  profissionalPrincipalId String?
+  nome                    String
+  cpf                     String?
+  telefone                String?
+  email                   String?
+  dataNascimento          DateTime?
+  tratamentoResumo        String?
+  situacao                SituacaoPaciente @default(ATIVO)
+  observacoes             String?
+  criadoEm                DateTime         @default(now())
+  atualizadoEm            DateTime         @updatedAt
+
+  clinica               Clinica                @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade               Unidade                @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  profissionalPrincipal Profissional?          @relation(fields: [profissionalPrincipalId], references: [id])
+  pacotes               Pacote[]
+  agendamentos          Agendamento[]
+  prontuarios           ProntuarioRegistro[]
+  lancamentos           LancamentoFinanceiro[]
+  documentos            DocumentoFiscal[]
+
+  @@index([clinicaId, unidadeId])
+  @@index([clinicaId, cpf])
+}
+
+model TratamentoServico {
+  id             String      @id @default(cuid())
+  clinicaId      String
+  nome           String
+  especialidade  String
+  duracaoMinutos Int         @default(60)
+  valorCentavos  Int
+  tipo           TipoServico @default(SESSAO_AVULSA)
+  ativo          Boolean     @default(true)
+
+  clinica Clinica @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId])
+}
+
+model Pacote {
+  id                 String       @id @default(cuid())
+  clinicaId          String
+  unidadeId          String
+  pacienteId         String
+  profissionalId     String
+  tratamentoNome     String
+  sessoesContratadas Int
+  sessoesRealizadas  Int          @default(0)
+  validade           DateTime
+  valorTotalCentavos Int
+  parcelasTotal      Int          @default(1)
+  parcelasPagas      Int          @default(0)
+  status             StatusPacote @default(ATIVO)
+  criadoEm           DateTime     @default(now())
+
+  clinica      Clinica                @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade      Unidade                @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  paciente     Paciente               @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+  profissional Profissional           @relation(fields: [profissionalId], references: [id])
+  agendamentos Agendamento[]
+  lancamentos  LancamentoFinanceiro[]
+
+  @@index([clinicaId, pacienteId])
+}
+
+model Agendamento {
+  id             String            @id @default(cuid())
+  clinicaId      String
+  unidadeId      String
+  salaId         String?
+  pacienteId     String
+  profissionalId String
+  pacoteId       String?
+  servicoNome    String
+  dataHoraInicio DateTime
+  dataHoraFim    DateTime
+  status         StatusAgendamento @default(AGENDADO)
+  checkInEm      DateTime?
+  concluidoEm    DateTime?
+  observacoes    String?
+  criadoEm       DateTime          @default(now())
+
+  clinica      Clinica              @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade      Unidade              @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  sala         Sala?                @relation(fields: [salaId], references: [id])
+  paciente     Paciente             @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+  profissional Profissional         @relation(fields: [profissionalId], references: [id])
+  pacote       Pacote?              @relation(fields: [pacoteId], references: [id])
+  prontuarios  ProntuarioRegistro[]
+
+  @@index([clinicaId, unidadeId, dataHoraInicio])
+  @@index([clinicaId, profissionalId, dataHoraInicio])
+}
+
+model ProntuarioRegistro {
+  id             String         @id @default(cuid())
+  clinicaId      String
+  unidadeId      String
+  pacienteId     String
+  profissionalId String
+  agendamentoId  String?
+  especialidade  String
+  tipo           TipoProntuario @default(EVOLUCAO)
+  titulo         String
+  dadosClinicos  Json           @default("{}")
+  assinadoEm     DateTime?
+  criadoEm       DateTime       @default(now())
+
+  clinica      Clinica      @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade      Unidade      @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  paciente     Paciente     @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+  profissional Profissional @relation(fields: [profissionalId], references: [id])
+  agendamento  Agendamento? @relation(fields: [agendamentoId], references: [id])
+
+  @@index([clinicaId, pacienteId, criadoEm])
+}
+
+model LancamentoFinanceiro {
+  id             String           @id @default(cuid())
+  clinicaId      String
+  unidadeId      String
+  pacienteId     String?
+  pacoteId       String?
+  profissionalId String?
+  tipo           TipoLancamento
+  categoria      String
+  descricao      String
+  formaPagamento FormaPagamento
+  status         StatusLancamento
+  valorCentavos  Int
+  dataVencimento DateTime
+  dataPagamento  DateTime?
+  parcelaNumero  Int?
+  parcelaTotal   Int?
+  criadoEm       DateTime         @default(now())
+
+  clinica      Clinica       @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade      Unidade       @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  paciente     Paciente?     @relation(fields: [pacienteId], references: [id])
+  pacote       Pacote?       @relation(fields: [pacoteId], references: [id])
+  profissional Profissional? @relation(fields: [profissionalId], references: [id])
+
+  @@index([clinicaId, dataVencimento])
+  @@index([clinicaId, status])
+}
+
+model Produto {
+  id                 String   @id @default(cuid())
+  clinicaId          String
+  unidadeId          String
+  nome               String
+  categoria          String
+  estoqueAtual       Int      @default(0)
+  estoqueMinimo      Int      @default(0)
+  custoCentavos      Int      @default(0)
+  precoVendaCentavos Int      @default(0)
+  usoInterno         Boolean  @default(false)
+  ativo              Boolean  @default(true)
+  criadoEm           DateTime @default(now())
+
+  clinica       Clinica               @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade       Unidade               @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  movimentacoes EstoqueMovimentacao[]
+
+  @@index([clinicaId, unidadeId])
+}
+
+model EstoqueMovimentacao {
+  id         String                  @id @default(cuid())
+  clinicaId  String
+  produtoId  String
+  tipo       TipoMovimentacaoEstoque
+  quantidade Int
+  motivo     String?
+  criadoEm   DateTime                @default(now())
+
+  clinica Clinica @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  produto Produto @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+
+  @@index([clinicaId, produtoId])
+}
+
+model DocumentoFiscal {
+  id                String                @id @default(cuid())
+  clinicaId         String
+  unidadeId         String
+  pacienteId        String?
+  tipo              TipoDocumentoFiscal
+  numero            String
+  tomadorNome       String
+  descricaoServico  String
+  valorCentavos     Int
+  status            StatusDocumentoFiscal @default(PENDENTE)
+  chaveAcesso       String?
+  erroMensagem      String?
+  referenciaExterna String?
+  emitidoEm         DateTime              @default(now())
+
+  clinica  Clinica   @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  unidade  Unidade   @relation(fields: [unidadeId], references: [id], onDelete: Cascade)
+  paciente Paciente? @relation(fields: [pacienteId], references: [id])
+
+  @@index([clinicaId, status])
+}
