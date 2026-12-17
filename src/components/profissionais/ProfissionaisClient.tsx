@@ -1,8 +1,15 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Plus, X } from "lucide-react";
-import { KpiCard, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import { Plus } from "lucide-react";
+import {
+  EmptyState,
+  FeedbackBanner,
+  KpiCard,
+  ModalDialog,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
 import { formatarMoeda, iniciaisNome } from "@/lib/format";
 
 type Horarios = Record<"manha" | "tarde", Record<"seg" | "ter" | "qua" | "qui" | "sex" | "sab", boolean>>;
@@ -34,9 +41,7 @@ const HORARIO_DEFAULT: Horarios = {
 };
 
 function lerHorarios(raw: unknown): Horarios {
-  if (raw && typeof raw === "object" && "manha" in raw && "tarde" in raw) {
-    return raw as Horarios;
-  }
+  if (raw && typeof raw === "object" && "manha" in raw && "tarde" in raw) return raw as Horarios;
   return HORARIO_DEFAULT;
 }
 
@@ -46,45 +51,57 @@ export function ProfissionaisClient({ iniciais }: { iniciais: ProfRow[] }) {
   const [modalAberto, setModalAberto] = useState(false);
   const [form, setForm] = useState({ nome: "", especialidade: "Fisioterapia", registroConselho: "", comissaoPercentual: 40 });
   const [salvando, setSalvando] = useState(false);
+  const [feedback, setFeedback] = useState<{ tipo: "sucesso" | "erro"; texto: string } | null>(null);
 
   const ativo = lista.find((p) => p.id === selecionadoId) ?? lista[0];
 
   async function atualizarProf(id: string, patch: Record<string, unknown>) {
-    const res = await fetch(`/api/profissionais/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (!res.ok) return;
-    const atualizado: ProfRow = await res.json();
-    setLista((prev) => prev.map((p) => (p.id === id ? atualizado : p)));
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/profissionais/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao atualizar profissional." });
+        return;
+      }
+      setLista((prev) => prev.map((p) => (p.id === id ? data : p)));
+      setFeedback({ tipo: "sucesso", texto: "Alteração salva." });
+    } catch {
+      setFeedback({ tipo: "erro", texto: "Falha de conexão." });
+    }
   }
 
   async function alternarTurno(turno: "manha" | "tarde", dia: keyof Horarios["manha"]) {
     if (!ativo) return;
     const atual = lerHorarios(ativo.horariosJson);
-    const novo: Horarios = {
-      ...atual,
-      [turno]: { ...atual[turno], [dia]: !atual[turno][dia] },
-    };
+    const novo: Horarios = { ...atual, [turno]: { ...atual[turno], [dia]: !atual[turno][dia] } };
     await atualizarProf(ativo.id, { horariosJson: novo });
   }
 
   async function criarProfissional(e: FormEvent) {
     e.preventDefault();
     setSalvando(true);
+    setFeedback(null);
     try {
       const res = await fetch("/api/profissionais", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, comissaoPercentual: Number(form.comissaoPercentual) }),
       });
-      if (!res.ok) return;
-      const criado: ProfRow = await res.json();
-      setLista((prev) => [...prev, criado].sort((a, b) => a.nome.localeCompare(b.nome)));
-      setSelecionadoId(criado.id);
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao cadastrar profissional." });
+        return;
+      }
+      setLista((prev) => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome)));
+      setSelecionadoId(data.id);
       setModalAberto(false);
       setForm({ nome: "", especialidade: "Fisioterapia", registroConselho: "", comissaoPercentual: 40 });
+      setFeedback({ tipo: "sucesso", texto: "Profissional cadastrado com sucesso." });
     } finally {
       setSalvando(false);
     }
@@ -110,176 +127,148 @@ export function ProfissionaisClient({ iniciais }: { iniciais: ProfRow[] }) {
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        {lista.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => setSelecionadoId(p.id)}
-            className={`flex items-center justify-between rounded-xl border p-4 text-left transition-colors ${
-              ativo?.id === p.id
-                ? "border-[#0F7659] bg-[#F3FAF7]"
-                : "border-[#E5EAE8] bg-white hover:border-[#BFD4CC]"
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0F7659] text-sm font-semibold text-white">
-                {iniciaisNome(p.nome)}
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[#11231E]">{p.nome}</p>
-                <p className="text-xs text-[#5C706A]">
-                  {p.especialidade} · {p._count.agendamentos} atend.
-                </p>
-              </div>
-            </div>
-            <StatusBadge label={p.disponivelAgendamento ? "Ativo(a)" : "Pausado"} tone={p.disponivelAgendamento ? "green" : "gray"} />
-          </button>
-        ))}
-      </div>
+      <FeedbackBanner feedback={feedback} onFechar={() => setFeedback(null)} />
 
-      {ativo && (
-        <div className="mt-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E5EAE8] bg-white p-5">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#0F7659] text-base font-semibold text-white">
-                {iniciaisNome(ativo.nome)}
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-[#11231E]">{ativo.nome}</h2>
-                <p className="text-xs text-[#5C706A]">
-                  {ativo.especialidade} · {ativo.registroConselho ?? "Sem registro"} · {ativo.unidade.nome}
-                </p>
-              </div>
-            </div>
-            <label className="flex items-center gap-2 text-sm text-[#11231E]">
-              <input
-                type="checkbox"
-                checked={ativo.disponivelAgendamento}
-                onChange={(e) => atualizarProf(ativo.id, { disponivelAgendamento: e.target.checked })}
-                className="h-4 w-4 accent-[#0F7659]"
-              />
-              Disponível para agendamento
-            </label>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <KpiCard titulo="Atendimentos registrados" valor={ativo._count.agendamentos} />
-            <KpiCard titulo="Comissão por sessão" valor={`${ativo.comissaoPercentual}%`} />
-            <KpiCard titulo="Comissão estimada" valor={formatarMoeda(comissaoPrevista)} destaque="green" />
-          </div>
-
-          <div className="rounded-xl border border-[#E5EAE8] bg-white p-5">
-            <h3 className="text-sm font-semibold text-[#11231E]">Horários disponíveis</h3>
-            <p className="mt-0.5 text-xs text-[#5C706A]">Clique para abrir ou fechar um turno na agenda (salva direto no PostgreSQL).</p>
-
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-center text-xs">
-                <thead>
-                  <tr className="text-[#5C706A]">
-                    <th className="pb-2 text-left font-medium">TURNO</th>
-                    {DIAS.map((d) => (
-                      <th key={d.key} className="pb-2 font-medium">{d.label}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EFF3F1]">
-                  {(
-                    [
-                      { key: "manha", label: "MANHÃ · 07–12H" },
-                      { key: "tarde", label: "TARDE · 13–18H" },
-                    ] as const
-                  ).map((turno) => (
-                    <tr key={turno.key}>
-                      <td className="py-2.5 text-left font-medium text-[#425851]">{turno.label}</td>
-                      {DIAS.map((d) => {
-                        const aberto = horarios[turno.key][d.key];
-                        return (
-                          <td key={d.key} className="py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => alternarTurno(turno.key, d.key)}
-                              className={`rounded-lg px-3 py-1.5 font-medium transition-colors ${
-                                aberto
-                                  ? "bg-[#E6F6EF] text-[#0F7659] hover:bg-[#D1EFE2]"
-                                  : "bg-[#F1F4F3] text-[#5C706A] hover:bg-[#E2E8E6]"
-                              }`}
-                            >
-                              {aberto ? "Aberto" : "Fechado"}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {modalAberto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <form onSubmit={criarProfissional} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-[#11231E]">Novo profissional</h3>
-              <button type="button" onClick={() => setModalAberto(false)} className="text-[#5C706A]">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3">
-              <input
-                required
-                placeholder="Nome completo"
-                value={form.nome}
-                onChange={(e) => setForm({ ...form, nome: e.target.value })}
-                className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm"
-              />
-              <input
-                required
-                placeholder="Especialidade (ex.: Fisioterapia)"
-                value={form.especialidade}
-                onChange={(e) => setForm({ ...form, especialidade: e.target.value })}
-                className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm"
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  placeholder="Conselho (ex.: CREFITO-1)"
-                  value={form.registroConselho}
-                  onChange={(e) => setForm({ ...form, registroConselho: e.target.value })}
-                  className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  placeholder="Comissão (%)"
-                  value={form.comissaoPercentual}
-                  onChange={(e) => setForm({ ...form, comissaoPercentual: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
+      {lista.length === 0 ? (
+        <EmptyState titulo="Nenhum profissional cadastrado" />
+      ) : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {lista.map((p) => (
               <button
+                key={p.id}
                 type="button"
-                onClick={() => setModalAberto(false)}
-                className="rounded-lg border border-[#D4DDD9] px-4 py-2 text-sm text-[#425851]"
+                onClick={() => setSelecionadoId(p.id)}
+                className={`flex items-center justify-between rounded-xl border p-4 text-left transition-colors ${
+                  ativo?.id === p.id
+                    ? "border-[#0F7659] bg-[#F3FAF7]"
+                    : "border-[#E5EAE8] bg-white hover:border-[#BFD4CC]"
+                }`}
               >
-                Cancelar
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0F7659] text-sm font-semibold text-white">
+                    {iniciaisNome(p.nome)}
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[#11231E]">{p.nome}</p>
+                    <p className="text-xs text-[#5C706A]">
+                      {p.especialidade} · {p._count.agendamentos} atend.
+                    </p>
+                  </div>
+                </div>
+                <StatusBadge label={p.disponivelAgendamento ? "Ativo(a)" : "Pausado"} tone={p.disponivelAgendamento ? "green" : "gray"} />
               </button>
-              <button
-                type="submit"
-                disabled={salvando}
-                className="rounded-lg bg-[#0F7659] px-4 py-2 text-sm font-medium text-white hover:bg-[#0B5E46]"
-              >
-                {salvando ? "Salvando..." : "Salvar"}
-              </button>
+            ))}
+          </div>
+
+          {ativo && (
+            <div className="mt-5 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E5EAE8] bg-white p-5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#0F7659] text-base font-semibold text-white">
+                    {iniciaisNome(ativo.nome)}
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-semibold text-[#11231E]">{ativo.nome}</h2>
+                    <p className="text-xs text-[#5C706A]">
+                      {ativo.especialidade} · {ativo.registroConselho ?? "Sem registro"} · {ativo.unidade.nome}
+                    </p>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm text-[#11231E]">
+                  <input
+                    type="checkbox"
+                    checked={ativo.disponivelAgendamento}
+                    onChange={(e) => atualizarProf(ativo.id, { disponivelAgendamento: e.target.checked })}
+                    className="h-4 w-4 accent-[#0F7659]"
+                  />
+                  Disponível para agendamento
+                </label>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <KpiCard titulo="Atendimentos registrados" valor={ativo._count.agendamentos} />
+                <KpiCard titulo="Comissão por sessão" valor={`${ativo.comissaoPercentual}%`} />
+                <KpiCard titulo="Comissão estimada" valor={formatarMoeda(comissaoPrevista)} destaque="green" />
+              </div>
+
+              <div className="rounded-xl border border-[#E5EAE8] bg-white p-5">
+                <h3 className="text-sm font-semibold text-[#11231E]">Horários disponíveis</h3>
+                <p className="mt-0.5 text-xs text-[#5C706A]">Clique para abrir ou fechar um turno na agenda.</p>
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-center text-xs">
+                    <thead>
+                      <tr className="text-[#5C706A]">
+                        <th className="pb-2 text-left font-medium">TURNO</th>
+                        {DIAS.map((d) => (<th key={d.key} className="pb-2 font-medium">{d.label}</th>))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFF3F1]">
+                      {(
+                        [
+                          { key: "manha", label: "MANHÃ · 07–12H" },
+                          { key: "tarde", label: "TARDE · 13–18H" },
+                        ] as const
+                      ).map((turno) => (
+                        <tr key={turno.key}>
+                          <td className="py-2.5 text-left font-medium text-[#425851]">{turno.label}</td>
+                          {DIAS.map((d) => {
+                            const aberto = horarios[turno.key][d.key];
+                            return (
+                              <td key={d.key} className="py-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => alternarTurno(turno.key, d.key)}
+                                  className={`rounded-lg px-3 py-1.5 font-medium transition-colors ${
+                                    aberto
+                                      ? "bg-[#E6F6EF] text-[#0F7659] hover:bg-[#D1EFE2]"
+                                      : "bg-[#F1F4F3] text-[#5C706A] hover:bg-[#E2E8E6]"
+                                  }`}
+                                >
+                                  {aberto ? "Aberto" : "Fechado"}
+                                </button>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
-          </form>
-        </div>
+          )}
+        </>
       )}
+
+      <ModalDialog aberto={modalAberto} titulo="Novo profissional" onFechar={() => setModalAberto(false)}>
+        <form onSubmit={criarProfissional} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#2A3E38]">Nome completo *</label>
+            <input required value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#2A3E38]">Especialidade *</label>
+            <input required value={form.especialidade} onChange={(e) => setForm({ ...form, especialidade: e.target.value })} className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#2A3E38]">Registro conselho</label>
+              <input value={form.registroConselho} onChange={(e) => setForm({ ...form, registroConselho: e.target.value })} className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#2A3E38]">Comissão (%)</label>
+              <input type="number" min={0} max={100} value={form.comissaoPercentual} onChange={(e) => setForm({ ...form, comissaoPercentual: Number(e.target.value) })} className="w-full rounded-lg border border-[#D4DDD9] px-3 py-2 text-sm tabular-nums" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setModalAberto(false)} className="rounded-lg border border-[#D4DDD9] px-4 py-2 text-sm">Cancelar</button>
+            <button type="submit" disabled={salvando} className="rounded-lg bg-[#0F7659] px-4 py-2 text-sm font-medium text-white">
+              {salvando ? "Salvando..." : "Salvar"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
     </div>
   );
 }

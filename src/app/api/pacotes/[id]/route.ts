@@ -1,31 +1,51 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { obterSessao } from "@/lib/auth";
+import { comSegurancaApi } from "@/lib/api-handler";
+import { ApiError, exigirPermissao } from "@/lib/autorizacao";
 
-export async function PATCH(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessao();
-  if (!sessao) return NextResponse.json({ erro: "Não autenticado" }, { status: 401 });
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  return comSegurancaApi(req, async () => {
+    const sessao = await exigirPermissao("atendimentos:operar");
+    const { id } = await params;
 
-  const { id } = await params;
-  const atual = await prisma.pacote.findFirst({ where: { id, clinicaId: sessao.clinicaId } });
-  if (!atual) return NextResponse.json({ erro: "Pacote não encontrado" }, { status: 404 });
+    // Atualização atômica em banco impede race condition e baixa acima do contratado
+    const atualizado = await prisma.$transaction(async (tx) => {
+      const linhas = await tx.$queryRaw<{ id: string }[]>`
+        UPDATE "Pacote"
+        SET "sessoesRealizadas" = "sessoesRealizadas" + 1,
+            "status" = CASE
+              WHEN "sessoesRealizadas" + 1 >= "sessoesContratadas" THEN 'CONCLUIDO'::"StatusPacote"
+              ELSE "status"
+            END
+        WHERE "id" = ${id}
+          AND "clinicaId" = ${sessao.clinicaId}
+          AND "status" = 'ATIVO'::"StatusPacote"
+          AND "sessoesRealizadas" < "sessoesContratadas"
+        RETURNING "id"
+      `;
 
-  if (atual.sessoesRealizadas >= atual.sessoesContratadas) {
-    return NextResponse.json({ erro: "Todas as sessões já foram realizadas" }, { status: 400 });
-  }
+      if (linhas.length === 0) {
+        const existe = await tx.pacote.findFirst({
+          where: { id, clinicaId: sessao.clinicaId },
+          select: { id: true, sessoesRealizadas: true, sessoesContratadas: true, status: true },
+        });
+        if (!existe) throw new ApiError(404, "Pacote não encontrado.", "RECURSO_NAO_ENCONTRADO");
+        throw new ApiError(
+          409,
+          "Todas as sessões deste pacote já foram realizadas ou o pacote não está ativo.",
+          "LIMITE_SESSOES_ATINGIDO"
+        );
+      }
 
-  const realizadas = atual.sessoesRealizadas + 1;
-  const atualizado = await prisma.pacote.update({
-    where: { id },
-    data: {
-      sessoesRealizadas: realizadas,
-      status: realizadas >= atual.sessoesContratadas ? "CONCLUIDO" : "ATIVO",
-    },
-    include: {
-      paciente: { select: { id: true, nome: true } },
-      profissional: { select: { id: true, nome: true } },
-    },
+      return tx.pacote.findUniqueOrThrow({
+        where: { id },
+        include: {
+          paciente: { select: { id: true, nome: true } },
+          profissional: { select: { id: true, nome: true } },
+        },
+      });
+    });
+
+    return NextResponse.json(atualizado);
   });
-
-  return NextResponse.json(atualizado);
 }

@@ -6,26 +6,33 @@ import { PageHeader } from "@/components/ui/primitives";
 import { formatarMoeda } from "@/lib/format";
 
 interface Resumo {
-  faturamentoCentavos: number;
+  faturamentoCentavos: number | null;
   totalAtendimentos: number;
   totalPacientes: number;
   totalProdutos: number;
-  totalDocs: number;
+  totalDocs: number | null;
 }
 
 const CARDS = [
-  { key: "faturamento", titulo: "Faturamento", desc: "Receitas por período, serviço e forma de pagamento" },
-  { key: "atendimentos", titulo: "Atendimentos", desc: "Realizados, cancelados e faltas" },
-  { key: "pacientes", titulo: "Pacientes", desc: "Novos, ativos, altas e inativos" },
-  { key: "estoque", titulo: "Estoque", desc: "Giro, produtos abaixo do mínimo e valor parado" },
-  { key: "fiscal", titulo: "Documentos fiscais", desc: "NFS-e, NF-e e NFC-e por situação" },
+  { key: "faturamento", titulo: "Faturamento", desc: "Receitas por período, serviço e forma de pagamento", financeiro: true },
+  { key: "atendimentos", titulo: "Atendimentos", desc: "Realizados, cancelados e faltas", financeiro: false },
+  { key: "pacientes", titulo: "Pacientes", desc: "Novos, ativos, altas e inativos", financeiro: false },
+  { key: "estoque", titulo: "Estoque", desc: "Giro, produtos abaixo do mínimo e valor parado", financeiro: false },
+  { key: "fiscal", titulo: "Documentos fiscais", desc: "NFS-e, NF-e e NFC-e por situação", financeiro: true },
 ] as const;
 
-export function RelatoriosClient({ resumo }: { resumo: Resumo }) {
-  const [ativo, setAtivo] = useState<(typeof CARDS)[number]["key"]>("faturamento");
+export function RelatoriosClient({
+  resumo,
+  podeFinanceiro,
+}: {
+  resumo: Resumo;
+  podeFinanceiro: boolean;
+}) {
+  const visiveis = CARDS.filter((c) => !c.financeiro || podeFinanceiro);
+  const [ativo, setAtivo] = useState<(typeof CARDS)[number]["key"]>(visiveis[0]?.key ?? "atendimentos");
 
   const valorDestaque =
-    ativo === "faturamento"
+    ativo === "faturamento" && resumo.faturamentoCentavos !== null
       ? formatarMoeda(resumo.faturamentoCentavos)
       : ativo === "atendimentos"
         ? `${resumo.totalAtendimentos} agendamentos`
@@ -33,7 +40,7 @@ export function RelatoriosClient({ resumo }: { resumo: Resumo }) {
           ? `${resumo.totalPacientes} pacientes`
           : ativo === "estoque"
             ? `${resumo.totalProdutos} produtos`
-            : `${resumo.totalDocs} documentos`;
+            : `${resumo.totalDocs ?? 0} documentos`;
 
   return (
     <div>
@@ -44,7 +51,7 @@ export function RelatoriosClient({ resumo }: { resumo: Resumo }) {
 
       <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {CARDS.map((c) => (
+          {visiveis.map((c) => (
             <button
               key={c.key}
               type="button"
@@ -66,9 +73,9 @@ export function RelatoriosClient({ resumo }: { resumo: Resumo }) {
             Prévia do relatório
           </p>
           <h3 className="mt-1 text-lg font-semibold text-[#11231E]">
-            {CARDS.find((c) => c.key === ativo)?.titulo}
+            {visiveis.find((c) => c.key === ativo)?.titulo}
           </h3>
-          <p className="mt-3 text-3xl font-semibold text-[#11231E]">{valorDestaque}</p>
+          <p className="mt-3 text-3xl font-semibold tabular-nums text-[#11231E]">{valorDestaque}</p>
           <p className="mt-1 text-xs text-[#5C706A]">Dados consolidados da clínica no PostgreSQL.</p>
 
           <div className="mt-6 flex flex-col gap-2">

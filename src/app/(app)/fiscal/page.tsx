@@ -1,14 +1,17 @@
+import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { obterSessaoObrigatoria } from "@/lib/auth";
+import { temPermissao } from "@/lib/autorizacao";
 import { FiscalClient } from "@/components/fiscal/FiscalClient";
 
 export default async function FiscalPage() {
   const sessao = await obterSessaoObrigatoria();
+  if (!temPermissao(sessao.papel, "fiscal:ler")) redirect("/");
 
-  const [clinica, documentos] = await Promise.all([
-    prisma.clinica.findUnique({
-      where: { id: sessao.clinicaId },
-      select: { nexofiscConectado: true, nexofiscApiUrl: true },
+  const [credenciais, documentos] = await Promise.all([
+    prisma.credencialFiscal.findMany({
+      where: { clinicaId: sessao.clinicaId, ativo: true },
+      select: { ambiente: true, apiUrl: true, apiKeyMascara: true },
     }),
     prisma.documentoFiscal.findMany({
       where: { clinicaId: sessao.clinicaId },
@@ -16,13 +19,10 @@ export default async function FiscalPage() {
     }),
   ]);
 
-  const serializados = documentos.map((d) => ({ ...d, emitidoEm: d.emitidoEm.toISOString() }));
+  const serializados = documentos.map((d) => ({
+    ...d,
+    emitidoEm: d.emitidoEm.toISOString(),
+  }));
 
-  return (
-    <FiscalClient
-      conectadoInicial={clinica?.nexofiscConectado ?? false}
-      apiUrlInicial={clinica?.nexofiscApiUrl ?? "https://dev.nexofisc.tech"}
-      iniciais={serializados}
-    />
-  );
+  return <FiscalClient credenciaisAtivas={credenciais} iniciais={serializados} />;
 }

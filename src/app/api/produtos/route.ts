@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { obterSessao } from "@/lib/auth";
+import { comSegurancaApi } from "@/lib/api-handler";
+import { ApiError, exigirPermissao, resolverUnidadeClinica } from "@/lib/autorizacao";
 
 const criarSchema = z.object({
-  nome: z.string().min(2),
-  categoria: z.string().min(2),
+  nome: z.string().trim().min(2, "Nome obrigatório").max(160),
+  categoria: z.string().trim().min(2, "Categoria obrigatória").max(80),
   estoqueAtual: z.number().int().min(0),
   estoqueMinimo: z.number().int().min(0),
   custoCentavos: z.number().int().min(0),
@@ -13,28 +14,35 @@ const criarSchema = z.object({
   usoInterno: z.boolean().default(false),
 });
 
-export async function POST(req: Request) {
-  const sessao = await obterSessao();
-  if (!sessao) return NextResponse.json({ erro: "Não autenticado" }, { status: 401 });
-
-  const body = await req.json();
-  const parsed = criarSchema.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ erro: "Dados inválidos" }, { status: 400 });
-
-  let unidadeId = sessao.unidadeId;
-  if (!unidadeId) {
-    const u = await prisma.unidade.findFirst({ where: { clinicaId: sessao.clinicaId }, select: { id: true } });
-    unidadeId = u?.id ?? null;
-  }
-  if (!unidadeId) return NextResponse.json({ erro: "Unidade não encontrada" }, { status: 400 });
-
-  const criado = await prisma.produto.create({
-    data: {
-      clinicaId: sessao.clinicaId,
-      unidadeId,
-      ...parsed.data,
-    },
+export async function GET(req: Request) {
+  return comSegurancaApi(req, async () => {
+    const sessao = await exigirPermissao("produtos:ler");
+    const produtos = await prisma.produto.findMany({
+      where: { clinicaId: sessao.clinicaId, ativo: true },
+      orderBy: { nome: "asc" },
+    });
+    return NextResponse.json(produtos);
   });
+}
 
-  return NextResponse.json(criado, { status: 201 });
+export async function POST(req: Request) {
+  return comSegurancaApi(req, async () => {
+    const sessao = await exigirPermissao("produtos:escrever");
+    const body = await req.json();
+    const parsed = criarSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ApiError(400, parsed.error.issues[0]?.message ?? "Dados inválidos", "VALIDACAO");
+    }
+
+    const unidadeId = await resolverUnidadeClinica(sessao);
+    const criado = await prisma.produto.create({
+      data: {
+        clinicaId: sessao.clinicaId,
+        unidadeId,
+        ...parsed.data,
+      },
+    });
+
+    return NextResponse.json(criado, { status: 201 });
+  });
 }

@@ -1,41 +1,75 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { obterSessao } from "@/lib/auth";
+import { comSegurancaApi } from "@/lib/api-handler";
+import { ApiError, exigirPermissao } from "@/lib/autorizacao";
 
 const movSchema = z.object({
   tipo: z.enum(["ENTRADA", "SAIDA", "VENDA"]),
-  quantidade: z.number().int().min(1),
-  motivo: z.string().optional(),
+  quantidade: z.number().int().min(1, "Quantidade mínima é 1").max(10000),
+  motivo: z.string().trim().max(200).optional(),
+  operacaoChave: z.string().trim().max(120).optional(),
 });
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessao();
-  if (!sessao) return NextResponse.json({ erro: "Não autenticado" }, { status: 401 });
+  return comSegurancaApi(req, async () => {
+    const sessao = await exigirPermissao("produtos:escrever");
+    const { id } = await params;
 
-  const { id } = await params;
-  const prod = await prisma.produto.findFirst({ where: { id, clinicaId: sessao.clinicaId } });
-  if (!prod) return NextResponse.json({ erro: "Produto não encontrado" }, { status: 404 });
+    const body = await req.json();
+    const parsed = movSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ApiError(400, parsed.error.issues[0]?.message ?? "Dados inválidos", "VALIDACAO");
+    }
 
-  const body = await req.json();
-  const parsed = movSchema.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ erro: "Dados inválidos" }, { status: 400 });
+    const delta = parsed.data.tipo === "ENTRADA" ? parsed.data.quantidade : -parsed.data.quantidade;
 
-  const delta = parsed.data.tipo === "ENTRADA" ? parsed.data.quantidade : -parsed.data.quantidade;
-  const novoSaldo = Math.max(0, prod.estoqueAtual + delta);
+    const atualizado = await prisma.$transaction(async (tx) => {
+      const clinica = await tx.clinica.findUnique({
+        where: { id: sessao.clinicaId },
+        select: { permiteEstoqueNegativo: true },
+      });
+      const permiteNegativo = clinica?.permiteEstoqueNegativo ?? false;
 
-  const atualizado = await prisma.$transaction(async (tx) => {
-    await tx.estoqueMovimentacao.create({
-      data: {
-        clinicaId: sessao.clinicaId,
-        produtoId: id,
-        tipo: parsed.data.tipo,
-        quantidade: parsed.data.quantidade,
-        motivo: parsed.data.motivo?.trim() || null,
-      },
+      // Atualização atômica condicionada impede race condition e saldo negativo indevido
+      const linhas = await tx.$queryRaw<{ id: string }[]>`
+        UPDATE "Produto"
+        SET "estoqueAtual" = "estoqueAtual" + ${delta}
+        WHERE "id" = ${id}
+          AND "clinicaId" = ${sessao.clinicaId}
+          AND "ativo" = true
+          AND (${permiteNegativo} OR "estoqueAtual" + ${delta} >= 0)
+        RETURNING "id"
+      `;
+
+      if (linhas.length === 0) {
+        const existe = await tx.produto.findFirst({
+          where: { id, clinicaId: sessao.clinicaId, ativo: true },
+          select: { id: true, estoqueAtual: true },
+        });
+        if (!existe) throw new ApiError(404, "Produto não encontrado.", "RECURSO_NAO_ENCONTRADO");
+        throw new ApiError(
+          409,
+          `Estoque insuficiente (saldo atual: ${existe.estoqueAtual}).`,
+          "ESTOQUE_INSUFICIENTE"
+        );
+      }
+
+      await tx.estoqueMovimentacao.create({
+        data: {
+          clinicaId: sessao.clinicaId,
+          produtoId: id,
+          usuarioId: sessao.usuarioId,
+          tipo: parsed.data.tipo,
+          quantidade: parsed.data.quantidade,
+          motivo: parsed.data.motivo || null,
+          operacaoChave: parsed.data.operacaoChave || null,
+        },
+      });
+
+      return tx.produto.findUniqueOrThrow({ where: { id } });
     });
-    return tx.produto.update({ where: { id }, data: { estoqueAtual: novoSaldo } });
-  });
 
-  return NextResponse.json(atualizado);
+    return NextResponse.json(atualizado);
+  });
 }
