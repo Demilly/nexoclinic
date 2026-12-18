@@ -5,6 +5,7 @@ const PUBLIC_PATHS = [
   "/api/auth/login",
   "/api/auth/logout",
   "/api/webhooks/nexofisc",
+  "/api/arquivos/clinicas",
   "/painel-chamadas",
   "/api/painel-chamadas",
 ];

@@ -28,7 +28,8 @@ export default function LoginPage() {
         setErro(data.erro ?? "Não foi possível entrar");
         return;
       }
-      router.push("/");
+      const destino = typeof data.redirectTo === "string" && data.redirectTo.startsWith("/") ? data.redirectTo : "/";
+      router.push(destino);
       router.refresh();
     } catch {
       setErro("Erro de conexão com o servidor");

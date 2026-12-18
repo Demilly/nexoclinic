@@ -33,14 +33,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
 
       const enviarEstado = async () => {
         if (fechado) return;
-        const estado = await carregarEstadoPublicoPainel(slug);
-        if (!estado) {
-          controller.enqueue(encoder.encode(`event: encerrado\ndata: {}\n\n`));
+        try {
+          const estado = await carregarEstadoPublicoPainel(slug);
+          if (fechado) return;
+          if (!estado) {
+            controller.enqueue(encoder.encode(`event: encerrado\ndata: {}\n\n`));
+            fechado = true;
+            controller.close();
+            return;
+          }
+          controller.enqueue(encoder.encode(`event: atualizacao\ndata: ${JSON.stringify(estado)}\n\n`));
+        } catch {
           fechado = true;
-          controller.close();
-          return;
         }
-        controller.enqueue(encoder.encode(`event: atualizacao\ndata: ${JSON.stringify(estado)}\n\n`));
       };
 
       await enviarEstado();
@@ -78,6 +83,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
     },
   });
 }

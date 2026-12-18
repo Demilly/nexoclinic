@@ -7,6 +7,8 @@ import { ApiError, exigirPermissao, validarPertenceClinica } from "@/lib/autoriz
 import { notificarPainelClinica, TRANSICOES_CHAMADA } from "@/lib/chamadas";
 import { registrarAuditoria } from "@/lib/auditoria";
 
+export const dynamic = "force-dynamic";
+
 const acaoSchema = z.object({
   acao: z.enum(["CHAMAR", "RECHAMAR", "EM_DESLOCAMENTO", "INICIAR_ATENDIMENTO", "AUSENTE", "CANCELAR"]),
   salaId: z.string().optional().nullable(),
@@ -68,6 +70,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         data: {
           status: novoStatus,
           salaId: salaFinal,
+          atualizadoEm: agora,
           ...(novoStatus === "CHAMADO" || novoStatus === "RECHAMADO" ? { chamadoEm: agora } : {}),
           ...(novoStatus === "ATENDIDO" ? { atendidoEm: agora } : {}),
           ...(novoStatus === "AUSENTE" ? { ausenteEm: agora } : {}),
@@ -77,7 +80,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         throw new ApiError(409, "Chamada alterada concorrentemente.", "CONFLITO_CONCORRENCIA");
       }
 
-      await tx.chamadaEvento.create({
+      const evento = await tx.chamadaEvento.create({
         data: {
           clinicaId: sessao.clinicaId,
           chamadaId: atual.id,
@@ -100,7 +103,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         });
       }
 
-      return tx.chamadaPaciente.findUniqueOrThrow({
+      const registro = await tx.chamadaPaciente.findUniqueOrThrow({
         where: { id: atual.id },
         include: {
           paciente: { select: { id: true, nome: true } },
@@ -110,6 +113,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
           eventos: { orderBy: { criadoEm: "desc" }, take: 5 },
         },
       });
+
+      return { ...registro, versaoAnuncio: `ev:${evento.id}` };
     });
 
     await registrarAuditoria({

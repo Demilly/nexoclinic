@@ -1,5 +1,5 @@
 import type { PapelUsuario } from "@prisma/client";
-import { obterSessao, type SessaoUsuario } from "@/lib/auth";
+import { obterSessao, type SessaoBase, type SessaoUsuario } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export class ApiError extends Error {
@@ -42,6 +42,7 @@ export type Permissao =
   | "chamadas:configurar";
 
 const MATRIZ_RBAC: Record<PapelUsuario, ReadonlySet<Permissao>> = {
+  SUPER_ADMIN: new Set<Permissao>([]),
   GESTOR: new Set<Permissao>([
     "pacientes:ler",
     "pacientes:escrever",
@@ -119,6 +120,37 @@ export function temPermissao(papel: PapelUsuario, permissao: Permissao): boolean
 }
 
 export async function exigirSessao(): Promise<SessaoUsuario> {
+  const sessao = await obterSessao();
+  if (!sessao) {
+    throw new ApiError(401, "Sessão inválida ou expirada. Faça login novamente.", "NAO_AUTENTICADO");
+  }
+  if (sessao.trocarSenhaObrigatorio) {
+    throw new ApiError(403, "É obrigatório alterar a senha provisória antes de continuar.", "TROCA_SENHA_OBRIGATORIA");
+  }
+  if (sessao.papel === "SUPER_ADMIN" || !sessao.clinicaId) {
+    throw new ApiError(403, "Operação exclusiva para usuários vinculados a uma clínica.", "ACESSO_NEGADO");
+  }
+  if (!sessao.clinicaAtiva) {
+    throw new ApiError(403, "Esta clínica está suspensa. Entre em contato com o suporte da plataforma.", "CLINICA_SUSPENSA");
+  }
+  return sessao as SessaoUsuario;
+}
+
+export async function exigirSuperAdmin(): Promise<SessaoBase> {
+  const sessao = await obterSessao();
+  if (!sessao) {
+    throw new ApiError(401, "Sessão inválida ou expirada. Faça login novamente.", "NAO_AUTENTICADO");
+  }
+  if (sessao.trocarSenhaObrigatorio) {
+    throw new ApiError(403, "É obrigatório alterar a senha provisória antes de continuar.", "TROCA_SENHA_OBRIGATORIA");
+  }
+  if (sessao.papel !== "SUPER_ADMIN") {
+    throw new ApiError(403, "Acesso restrito ao SUPER_ADMIN da plataforma.", "ACESSO_NEGADO");
+  }
+  return sessao;
+}
+
+export async function exigirSessaoParaTrocaSenha(): Promise<SessaoBase> {
   const sessao = await obterSessao();
   if (!sessao) {
     throw new ApiError(401, "Sessão inválida ou expirada. Faça login novamente.", "NAO_AUTENTICADO");
@@ -240,6 +272,8 @@ export async function validarPertenceClinica(
 
 export function formatarPapel(papel: string): string {
   switch (papel) {
+    case "SUPER_ADMIN":
+      return "Super Admin";
     case "GESTOR":
       return "Gestor(a)";
     case "PROFISSIONAL":

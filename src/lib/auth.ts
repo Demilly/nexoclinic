@@ -7,15 +7,37 @@ import { prisma } from "@/lib/prisma";
 export const COOKIE_SESSAO = "nexoclinica_sessao";
 const CHAVE_LEGADA_COMPROMETIDA = "nexoclinica-dev-secret-local-change-in-production-32b";
 
-export interface SessaoUsuario {
+export interface SessaoBase {
   sessaoId: string;
   usuarioId: string;
-  clinicaId: string;
+  clinicaId: string | null;
   unidadeId: string | null;
   profissionalId: string | null;
   nome: string;
   email: string;
   papel: PapelUsuario;
+  trocarSenhaObrigatorio: boolean;
+  clinicaAtiva: boolean;
+}
+
+export interface SessaoUsuario extends SessaoBase {
+  clinicaId: string;
+}
+
+export function resolverRotaInicial(papel: PapelUsuario, trocarSenhaObrigatorio: boolean): string {
+  if (trocarSenhaObrigatorio) return "/trocar-senha";
+  switch (papel) {
+    case "SUPER_ADMIN":
+      return "/super-admin";
+    case "FINANCEIRO":
+      return "/financeiro";
+    case "RECEPCAO":
+      return "/agenda";
+    case "PROFISSIONAL":
+    case "GESTOR":
+    default:
+      return "/";
+  }
 }
 
 function obterChaveSecreta(): Uint8Array {
@@ -32,7 +54,7 @@ function obterChaveSecreta(): Uint8Array {
 export async function criarSessaoCookie(
   usuario: {
     id: string;
-    clinicaId: string;
+    clinicaId: string | null;
     unidadePadraoId: string | null;
     profissionalId: string | null;
     nome: string;
@@ -47,7 +69,7 @@ export async function criarSessaoCookie(
   const sessaoDb = await prisma.sessao.create({
     data: {
       usuarioId: usuario.id,
-      clinicaId: usuario.clinicaId,
+      clinicaId: usuario.clinicaId ?? null,
       dispositivo: opcoes.dispositivo?.slice(0, 160) ?? null,
       ip: opcoes.ip?.slice(0, 64) ?? null,
       expiraEm,
@@ -57,7 +79,8 @@ export async function criarSessaoCookie(
   const token = await new SignJWT({
     sid: sessaoDb.id,
     uid: usuario.id,
-    cid: usuario.clinicaId,
+    cid: usuario.clinicaId ?? null,
+    role: usuario.papel,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -95,14 +118,25 @@ export async function encerrarSessaoCookie() {
   store.delete(COOKIE_SESSAO);
 }
 
-export async function revogarSessoesUsuario(usuarioId: string) {
+export async function revogarSessoesUsuario(usuarioId: string, excetoSessaoId?: string) {
   await prisma.sessao.updateMany({
-    where: { usuarioId, revogadaEm: null },
+    where: {
+      usuarioId,
+      revogadaEm: null,
+      ...(excetoSessaoId ? { id: { not: excetoSessaoId } } : {}),
+    },
     data: { revogadaEm: new Date() },
   });
 }
 
-export async function obterSessao(): Promise<SessaoUsuario | null> {
+export async function revogarSessoesClinica(clinicaId: string) {
+  await prisma.sessao.updateMany({
+    where: { clinicaId, revogadaEm: null },
+    data: { revogadaEm: new Date() },
+  });
+}
+
+export async function obterSessao(): Promise<SessaoBase | null> {
   const store = await cookies();
   const token = store.get(COOKIE_SESSAO)?.value;
   if (!token) return null;
@@ -125,6 +159,13 @@ export async function obterSessao(): Promise<SessaoUsuario | null> {
             email: true,
             papel: true,
             ativo: true,
+            trocarSenhaObrigatorio: true,
+            clinica: {
+              select: {
+                ativo: true,
+                situacao: true,
+              },
+            },
           },
         },
       },
@@ -139,13 +180,22 @@ export async function obterSessao(): Promise<SessaoUsuario | null> {
       return null;
     }
 
-    // Atualiza ultimoAcessoEm sem bloquear se houver contenção leve
     const cincoMinAtras = new Date(Date.now() - 5 * 60_000);
     if (sessaoDb.ultimoAcessoEm < cincoMinAtras) {
       await prisma.sessao
         .update({ where: { id: sid }, data: { ultimoAcessoEm: new Date() } })
         .catch(() => undefined);
     }
+
+    const ehSuperAdmin = sessaoDb.usuario.papel === "SUPER_ADMIN";
+    const clinicaAtiva = ehSuperAdmin
+      ? true
+      : Boolean(
+          sessaoDb.usuario.clinica &&
+            sessaoDb.usuario.clinica.ativo &&
+            sessaoDb.usuario.clinica.situacao !== "SUSPENSA" &&
+            sessaoDb.usuario.clinica.situacao !== "CANCELADA"
+        );
 
     return {
       sessaoId: sessaoDb.id,
@@ -156,6 +206,8 @@ export async function obterSessao(): Promise<SessaoUsuario | null> {
       nome: sessaoDb.usuario.nome,
       email: sessaoDb.usuario.email,
       papel: sessaoDb.usuario.papel,
+      trocarSenhaObrigatorio: sessaoDb.usuario.trocarSenhaObrigatorio,
+      clinicaAtiva,
     };
   } catch {
     return null;
@@ -165,5 +217,16 @@ export async function obterSessao(): Promise<SessaoUsuario | null> {
 export async function obterSessaoObrigatoria(): Promise<SessaoUsuario> {
   const sessao = await obterSessao();
   if (!sessao) redirect("/login");
+  if (sessao.trocarSenhaObrigatorio) redirect("/trocar-senha");
+  if (sessao.papel === "SUPER_ADMIN") redirect("/super-admin");
+  if (!sessao.clinicaId || !sessao.clinicaAtiva) redirect("/login?motivo=clinica_suspensa");
+  return sessao as SessaoUsuario;
+}
+
+export async function obterSessaoSuperAdminObrigatoria(): Promise<SessaoBase> {
+  const sessao = await obterSessao();
+  if (!sessao) redirect("/login");
+  if (sessao.trocarSenhaObrigatorio) redirect("/trocar-senha");
+  if (sessao.papel !== "SUPER_ADMIN") redirect(resolverRotaInicial(sessao.papel, false));
   return sessao;
 }

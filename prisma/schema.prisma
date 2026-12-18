@@ -8,10 +8,26 @@ datasource db {
 }
 
 enum PapelUsuario {
+  SUPER_ADMIN
   GESTOR
   PROFISSIONAL
   RECEPCAO
   FINANCEIRO
+}
+
+enum SituacaoClinica {
+  ATIVA
+  TRIAL
+  SUSPENSA
+  INADIMPLENTE
+  CANCELADA
+}
+
+enum CodigoPlano {
+  ESSENCIAL
+  PROFISSIONAL
+  CLINICA_PLUS
+  ENTERPRISE
 }
 
 enum SituacaoPaciente {
@@ -121,24 +137,55 @@ enum ModoIdentificacaoPublica {
 }
 
 model Clinica {
-  id                     String   @id @default(cuid())
+  id                     String          @id @default(cuid())
   nome                   String
-  cnpj                   String?
+  razaoSocial            String?
+  cnpj                   String?         @unique
+  inscricaoMunicipal     String?
+  tipoEstabelecimento    String          @default("Clínica")
   telefone               String?
+  whatsapp               String?
   email                  String?
-  especialidadePrincipal String   @default("Fisioterapia")
-  especialidadesAtivas   Json     @default("[\"Fisioterapia\"]")
-  configuracoes          Json     @default("{}")
-  horarioAbertura        String   @default("07:00")
-  horarioFechamento      String   @default("20:00")
-  permiteEstoqueNegativo Boolean  @default(false)
-  formasPagamentoAtivas  Json     @default("[\"PIX\",\"CARTAO_CREDITO\",\"CARTAO_DEBITO\",\"BOLETO\",\"DINHEIRO\"]")
-  nexofiscConectado      Boolean   @default(false)
+  site                   String?
+  cep                    String?
+  endereco               String?
+  numero                 String?
+  complemento            String?
+  bairro                 String?
+  cidade                 String?
+  uf                     String?
+  responsavelNome        String?
+  responsavelCpf         String?
+  responsavelEmail       String?
+  responsavelTelefone    String?
+  responsavelCargo       String?
+  logoUrl                String?
+  logoEscuraUrl          String?
+  faviconUrl             String?
+  corPrimaria            String          @default("#0F7659")
+  corSecundaria          String          @default("#0B241E")
+  planoCodigo            CodigoPlano     @default(PROFISSIONAL)
+  planoInicioEm          DateTime?
+  planoVencimentoEm      DateTime?
+  limiteUsuarios         Int             @default(10)
+  limiteUnidades         Int             @default(3)
+  observacoesAdmin       String?
+  situacao               SituacaoClinica @default(ATIVA)
+  motivoSuspensao        String?
+  suspensaEm             DateTime?
+  especialidadePrincipal String          @default("Fisioterapia")
+  especialidadesAtivas   Json            @default("[\"Fisioterapia\"]")
+  configuracoes          Json            @default("{}")
+  horarioAbertura        String          @default("07:00")
+  horarioFechamento      String          @default("20:00")
+  permiteEstoqueNegativo Boolean         @default(false)
+  formasPagamentoAtivas  Json            @default("[\"PIX\",\"CARTAO_CREDITO\",\"CARTAO_DEBITO\",\"BOLETO\",\"DINHEIRO\"]")
+  nexofiscConectado      Boolean         @default(false)
   nexofiscApiUrl         String?
-  ativo                  Boolean   @default(true)
+  ativo                  Boolean         @default(true)
   desativadaEm           DateTime?
-  criadoEm               DateTime  @default(now())
-  atualizadoEm           DateTime  @updatedAt
+  criadoEm               DateTime        @default(now())
+  atualizadoEm           DateTime        @updatedAt
 
   unidades          Unidade[]
   usuarios          Usuario[]
@@ -200,27 +247,32 @@ model Sala {
 }
 
 model Usuario {
-  id              String       @id @default(cuid())
-  clinicaId       String
-  unidadePadraoId String?
-  profissionalId  String?
-  nome            String
-  email           String       @unique
-  senhaHash       String
-  papel           PapelUsuario @default(GESTOR)
-  ativo           Boolean      @default(true)
-  criadoEm        DateTime     @default(now())
+  id                     String       @id @default(cuid())
+  clinicaId              String?
+  unidadePadraoId        String?
+  profissionalId         String?
+  nome                   String
+  email                  String       @unique
+  senhaHash              String
+  papel                  PapelUsuario @default(GESTOR)
+  ativo                  Boolean      @default(true)
+  trocarSenhaObrigatorio Boolean      @default(false)
+  ultimoAcessoEm         DateTime?
+  conviteEnviadoEm       DateTime?
+  senhaAlteradaEm        DateTime?
+  criadoEm               DateTime     @default(now())
 
-  clinica Clinica  @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  clinica Clinica? @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
   sessoes Sessao[]
 
   @@index([clinicaId])
+  @@index([papel])
 }
 
 model Sessao {
   id             String    @id @default(cuid())
   usuarioId      String
-  clinicaId      String
+  clinicaId      String?
   dispositivo    String?
   ip             String?
   criadoEm       DateTime  @default(now())
@@ -228,8 +280,8 @@ model Sessao {
   revogadaEm     DateTime?
   ultimoAcessoEm DateTime  @default(now())
 
-  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
-  clinica Clinica @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
+  usuario Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  clinica Clinica? @relation(fields: [clinicaId], references: [id], onDelete: Cascade)
 
   @@index([usuarioId, revogadaEm])
   @@index([clinicaId])
@@ -238,7 +290,7 @@ model Sessao {
 
 model AuditoriaAcesso {
   id           String   @id @default(cuid())
-  clinicaId    String
+  clinicaId    String?
   unidadeId    String?
   usuarioId    String?
   operacao     String
@@ -249,10 +301,36 @@ model AuditoriaAcesso {
   detalhesJson Json?
   criadoEm     DateTime @default(now())
 
-  clinica Clinica @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
+  clinica Clinica? @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
 
   @@index([clinicaId, criadoEm])
   @@index([clinicaId, entidade, entidadeId])
+  @@index([operacao, criadoEm])
+}
+
+model PlanoPlataforma {
+  id                   String      @id @default(cuid())
+  codigo               CodigoPlano @unique
+  nome                 String
+  descricao            String?
+  valorMensalCentavos  Int         @default(0)
+  limiteUsuariosPadrao Int         @default(10)
+  limiteUnidadesPadrao Int         @default(3)
+  recursosJson         Json        @default("[]")
+  ativo                Boolean     @default(true)
+  criadoEm             DateTime    @default(now())
+  atualizadoEm         DateTime    @updatedAt
+}
+
+model ConfiguracaoPlataforma {
+  id                   String   @id @default("global")
+  nomePlataforma       String   @default("NexoClínica")
+  suporteEmail         String?
+  suporteWhatsapp      String?
+  politicaSenhaMinima  Int      @default(8)
+  permitirAutoCadastro Boolean  @default(false)
+  armazenamentoModo    String   @default("LOCAL")
+  atualizadoEm         DateTime @updatedAt
 }
 
 model PainelChamadaConfig {

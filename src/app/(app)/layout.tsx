@@ -11,6 +11,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     select: {
       nome: true,
       especialidadePrincipal: true,
+      logoUrl: true,
+      logoEscuraUrl: true,
+      corPrimaria: true,
       unidades: { take: 1, select: { nome: true } },
     },
   });
@@ -21,6 +24,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       clinica={{
         nome: clinica?.nome ?? "NexoClínica",
         especialidadePrincipal: clinica?.especialidadePrincipal ?? "Fisioterapia",
+        logoUrl: clinica?.logoUrl ?? null,
+        logoEscuraUrl: clinica?.logoEscuraUrl ?? null,
+        corPrimaria: clinica?.corPrimaria ?? "#0F7659",
       }}
       unidadeNome={clinica?.unidades[0]?.nome ?? "Unidade Principal"}
     >

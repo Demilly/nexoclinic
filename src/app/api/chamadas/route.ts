@@ -6,6 +6,8 @@ import { ApiError, exigirPermissao, validarPertenceClinica } from "@/lib/autoriz
 import { formatarIdentificacaoPublica, notificarPainelClinica } from "@/lib/chamadas";
 import { registrarAuditoria } from "@/lib/auditoria";
 
+export const dynamic = "force-dynamic";
+
 const criarChamadaSchema = z.object({
   agendamentoId: z.string().min(1, "Agendamento obrigatório"),
   salaId: z.string().optional().nullable(),

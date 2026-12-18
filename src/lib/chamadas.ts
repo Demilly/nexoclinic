@@ -51,7 +51,7 @@ export async function carregarEstadoPublicoPainel(slug: string) {
     return null;
   }
 
-  const limitePermanencia = new Date(Date.now() - painel.tempoPermanenciaMinutos * 60_000);
+  const limitePermanencia = new Date(Date.now() - Math.max(5, painel.tempoPermanenciaMinutos) * 60_000);
   const salasFiltro = Array.isArray(painel.salasIdsJson) ? (painel.salasIdsJson as string[]) : [];
   const profsFiltro = Array.isArray(painel.profissionaisIdsJson) ? (painel.profissionaisIdsJson as string[]) : [];
 
@@ -73,21 +73,35 @@ export async function carregarEstadoPublicoPainel(slug: string) {
       chamadoEm: true,
       atualizadoEm: true,
       sala: { select: { nome: true } },
+      eventos: {
+        where: { tipoEvento: { in: ["CHAMAR", "RECHAMAR"] } },
+        orderBy: { criadoEm: "desc" },
+        take: 1,
+        select: { id: true, criadoEm: true },
+      },
     },
-    orderBy: { atualizadoEm: "desc" },
+    orderBy: [{ chamadoEm: "desc" }, { atualizadoEm: "desc" }],
     take: 8,
   });
 
-  const formatadas = chamadas.map((c) => ({
-    id: c.id,
-    senha: c.senha,
-    exibicao: painel.modoIdentificacao === "SENHA" ? c.senha : c.identificacaoPublica,
-    sala: c.sala?.nome ?? "Recepção",
-    status: c.status,
-    prioridade: c.prioridade,
-    chamadoEm: (c.chamadoEm ?? c.atualizadoEm).toISOString(),
-    versaoAnuncio: c.atualizadoEm.toISOString(),
-  }));
+  const formatadas = chamadas.map((c) => {
+    const ultimoEvento = c.eventos[0];
+    // Identificador persistente baseado no ID único do ChamadaEvento (imune a colisão de timestamp)
+    const versaoAnuncio = ultimoEvento
+      ? `ev:${ultimoEvento.id}`
+      : `ch:${c.id}:${(c.chamadoEm ?? c.atualizadoEm).toISOString()}`;
+
+    return {
+      id: c.id,
+      senha: c.senha,
+      exibicao: painel.modoIdentificacao === "SENHA" ? c.senha : c.identificacaoPublica,
+      sala: c.sala?.nome ?? "Recepção",
+      status: c.status,
+      prioridade: c.prioridade,
+      chamadoEm: (c.chamadoEm ?? c.atualizadoEm).toISOString(),
+      versaoAnuncio,
+    };
+  });
 
   return {
     painel: {

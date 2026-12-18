@@ -8,3 +8,7 @@ out/
 test-results/
 playwright-report/
 *.tsbuildinfo
+
+# Uploads locais de logotipos das clínicas
+/storage/uploads/
+.next-test/

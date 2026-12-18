@@ -46,7 +46,13 @@ const NAV_ITEMS = [
 interface AppShellProps {
   children: ReactNode;
   usuario: { nome: string; papel: string };
-  clinica: { nome: string; especialidadePrincipal: string };
+  clinica: {
+    nome: string;
+    especialidadePrincipal: string;
+    logoUrl?: string | null;
+    logoEscuraUrl?: string | null;
+    corPrimaria?: string;
+  };
   unidadeNome: string;
 }
 
@@ -115,14 +121,28 @@ export function AppShell({ children, usuario, clinica, unidadeNome }: AppShellPr
     return (
       <>
         <div className="flex items-center justify-between px-4 py-5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#16A37A] text-white">
-              <Activity className="h-4 w-4" />
-            </div>
-            {(!recolhido || mobile) && (
-              <span className="text-base font-semibold tracking-tight text-white">
-                Nexo<span className="text-[#4EE1B2]">Clínica</span>
-              </span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            {clinica.logoEscuraUrl || clinica.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={clinica.logoEscuraUrl || clinica.logoUrl || ""}
+                alt={`Logo ${clinica.nome}`}
+                className="h-8 max-w-[140px] shrink-0 rounded object-contain"
+              />
+            ) : (
+              <>
+                <div
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
+                  style={{ backgroundColor: clinica.corPrimaria || "#16A37A" }}
+                >
+                  <Activity className="h-4 w-4" />
+                </div>
+                {(!recolhido || mobile) && (
+                  <span className="truncate text-base font-semibold tracking-tight text-white">
+                    Nexo<span className="text-[#4EE1B2]">Clínica</span>
+                  </span>
+                )}
+              </>
             )}
           </div>
           {mobile && (

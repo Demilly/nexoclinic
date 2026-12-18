@@ -93,7 +93,33 @@ export function ChamadasClient({
   const [salaFiltro, setSalaFiltro] = useState("TODAS");
   const [modalCheckIn, setModalCheckIn] = useState(false);
   const [operandoId, setOperandoId] = useState<string | null>(null);
+  const [acaoEmCurso, setAcaoEmCurso] = useState<string | null>(null);
+  const [atualizandoLista, setAtualizandoLista] = useState(false);
   const [feedback, setFeedback] = useState<{ tipo: "sucesso" | "erro"; texto: string } | null>(null);
+
+  async function lerJsonSeguro(res: Response) {
+    const texto = await res.text();
+    if (!texto) return {};
+    try {
+      return JSON.parse(texto);
+    } catch {
+      return { erro: `Resposta inesperada do servidor (HTTP ${res.status}).` };
+    }
+  }
+
+  async function recarregarFila() {
+    setAtualizandoLista(true);
+    try {
+      const res = await fetch("/api/chamadas", { cache: "no-store" });
+      if (!res.ok) return;
+      const lista = await lerJsonSeguro(res);
+      if (Array.isArray(lista)) {
+        setChamadas(lista as ChamadaRow[]);
+      }
+    } finally {
+      setAtualizandoLista(false);
+    }
+  }
 
   const [checkInForm, setCheckInForm] = useState({
     agendamentoId: agendamentosElegiveis[0]?.id ?? "",
@@ -124,14 +150,17 @@ export function ChamadasClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(checkInForm),
       });
-      const data = await res.json();
+      const data = await lerJsonSeguro(res);
       if (!res.ok) {
         setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao incluir paciente na fila." });
         return;
       }
-      setChamadas((prev) => [data, ...prev]);
+      setChamadas((prev) => [data as ChamadaRow, ...prev]);
       setModalCheckIn(false);
       setFeedback({ tipo: "sucesso", texto: `Check-in realizado (Senha ${data.senha}).` });
+      void recarregarFila();
+    } catch {
+      setFeedback({ tipo: "erro", texto: "Falha de rede ao registrar check-in." });
     } finally {
       setOperandoId(null);
     }
@@ -141,7 +170,9 @@ export function ChamadasClient({
     id: string,
     acao: "CHAMAR" | "RECHAMAR" | "INICIAR_ATENDIMENTO" | "AUSENTE" | "CANCELAR"
   ) {
+    if (operandoId) return;
     setOperandoId(id);
+    setAcaoEmCurso(acao);
     setFeedback(null);
     try {
       const res = await fetch(`/api/chamadas/${id}`, {
@@ -149,43 +180,67 @@ export function ChamadasClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ acao }),
       });
-      const data = await res.json();
+      const data = await lerJsonSeguro(res);
       if (!res.ok) {
         setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao atualizar chamada." });
         return;
       }
-      setChamadas((prev) => prev.map((c) => (c.id === id ? data : c)));
-      setFeedback({ tipo: "sucesso", texto: `Chamada atualizada: ${BADGE_CHAMADA[data.status as StatusChamada].label}.` });
+      setChamadas((prev) => prev.map((c) => (c.id === id ? (data as ChamadaRow) : c)));
+      const rotulo = BADGE_CHAMADA[data.status as StatusChamada]?.label ?? data.status;
+      setFeedback({
+        tipo: "sucesso",
+        texto:
+          acao === "CHAMAR"
+            ? `Paciente ${data.paciente?.nome ?? ""} chamado na TV.`
+            : acao === "RECHAMAR"
+              ? `Paciente ${data.paciente?.nome ?? ""} rechamado na TV.`
+              : `Chamada atualizada: ${rotulo}.`,
+      });
+      void recarregarFila();
+    } catch {
+      setFeedback({ tipo: "erro", texto: "Falha de rede ao acionar chamada." });
     } finally {
       setOperandoId(null);
+      setAcaoEmCurso(null);
     }
   }
 
   async function atualizarPainel(id: string, patch: Record<string, unknown>) {
     setFeedback(null);
-    const res = await fetch("/api/chamadas/paineis", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, ...patch }),
-    });
-    const data = await res.json();
-    if (!res.ok) return setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao atualizar painel." });
-    setPaineis((prev) => prev.map((p) => (p.id === id ? data : p)));
-    setFeedback({ tipo: "sucesso", texto: patch.rotacionarSlug ? "URL pública revogada e rotacionada." : "Painel atualizado." });
+    try {
+      const res = await fetch("/api/chamadas/paineis", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, ...patch }),
+      });
+      const data = await lerJsonSeguro(res);
+      if (!res.ok) return setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao atualizar painel." });
+      setPaineis((prev) => prev.map((p) => (p.id === id ? (data as PainelCfg) : p)));
+      setFeedback({
+        tipo: "sucesso",
+        texto: patch.rotacionarSlug ? "URL pública revogada e rotacionada." : "Painel atualizado.",
+      });
+    } catch {
+      setFeedback({ tipo: "erro", texto: "Falha de rede ao atualizar painel." });
+    }
   }
 
   async function criarPainel(e: FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/chamadas/paineis", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(novoPainel),
-    });
-    const data = await res.json();
-    if (!res.ok) return setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao criar painel." });
-    setPaineis((prev) => [...prev, data]);
-    setNovoPainel({ ...novoPainel, nome: "" });
-    setFeedback({ tipo: "sucesso", texto: "Painel criado com URL pública exclusiva." });
+    try {
+      const res = await fetch("/api/chamadas/paineis", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(novoPainel),
+      });
+      const data = await lerJsonSeguro(res);
+      if (!res.ok) return setFeedback({ tipo: "erro", texto: data.erro ?? "Erro ao criar painel." });
+      setPaineis((prev) => [...prev, data as PainelCfg]);
+      setNovoPainel({ ...novoPainel, nome: "" });
+      setFeedback({ tipo: "sucesso", texto: "Painel criado com URL pública exclusiva." });
+    } catch {
+      setFeedback({ tipo: "erro", texto: "Falha de rede ao criar painel." });
+    }
   }
 
   const painelPrincipal = paineis.find((p) => p.ativo) ?? paineis[0];
@@ -207,6 +262,15 @@ export function ChamadasClient({
                 Abrir TV pública
               </Link>
             )}
+            <button
+              type="button"
+              onClick={() => void recarregarFila()}
+              disabled={atualizandoLista}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE3E0] bg-white px-3 py-2 text-sm font-medium text-[#425851] hover:bg-[#F3F6F5] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${atualizandoLista ? "animate-spin" : ""}`} />
+              Atualizar
+            </button>
             <button
               type="button"
               onClick={() => setModalCheckIn(true)}
@@ -298,26 +362,55 @@ export function ChamadasClient({
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex flex-wrap justify-end gap-1.5">
                           {c.status === "AGUARDANDO" && (
-                            <button type="button" disabled={operandoId === c.id} onClick={() => acionarChamada(c.id, "CHAMAR")} className="inline-flex items-center gap-1 rounded-md bg-[#0F7659] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#0B5E46]">
-                              <Megaphone className="h-3.5 w-3.5" /> Chamar
+                            <button
+                              type="button"
+                              disabled={operandoId !== null}
+                              onClick={() => acionarChamada(c.id, "CHAMAR")}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#0F7659] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#0B5E46] disabled:opacity-50"
+                            >
+                              <Megaphone className="h-3.5 w-3.5" />
+                              {operandoId === c.id && acaoEmCurso === "CHAMAR" ? "Chamando..." : "Chamar"}
                             </button>
                           )}
                           {(c.status === "CHAMADO" || c.status === "RECHAMADO" || c.status === "AUSENTE") && (
-                            <button type="button" disabled={operandoId === c.id} onClick={() => acionarChamada(c.id, "RECHAMAR")} className="inline-flex items-center gap-1 rounded-md border border-[#0F7659] px-2.5 py-1 text-xs font-medium text-[#0F7659] hover:bg-[#E6F6EF]">
-                              <RefreshCw className="h-3.5 w-3.5" /> Rechamar
+                            <button
+                              type="button"
+                              disabled={operandoId !== null}
+                              onClick={() => acionarChamada(c.id, "RECHAMAR")}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#0F7659] px-2.5 py-1 text-xs font-medium text-[#0F7659] hover:bg-[#E6F6EF] disabled:opacity-50"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              {operandoId === c.id && acaoEmCurso === "RECHAMAR" ? "Rechamando..." : "Rechamar"}
                             </button>
                           )}
                           {(c.status === "CHAMADO" || c.status === "RECHAMADO") && (
-                            <button type="button" disabled={operandoId === c.id} onClick={() => acionarChamada(c.id, "INICIAR_ATENDIMENTO")} className="rounded-md bg-[#0B241E] px-2.5 py-1 text-xs font-medium text-white">
-                              Iniciar atendimento
+                            <button
+                              type="button"
+                              disabled={operandoId !== null}
+                              onClick={() => acionarChamada(c.id, "INICIAR_ATENDIMENTO")}
+                              className="rounded-md bg-[#0B241E] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                            >
+                              {operandoId === c.id && acaoEmCurso === "INICIAR_ATENDIMENTO"
+                                ? "Iniciando..."
+                                : "Iniciar atendimento"}
                             </button>
                           )}
                           {c.status !== "AUSENTE" && (
-                            <button type="button" disabled={operandoId === c.id} onClick={() => acionarChamada(c.id, "AUSENTE")} className="rounded-md border border-[#FAD5B8] px-2 py-1 text-xs text-[#C2590A]">
+                            <button
+                              type="button"
+                              disabled={operandoId !== null}
+                              onClick={() => acionarChamada(c.id, "AUSENTE")}
+                              className="rounded-md border border-[#FAD5B8] px-2 py-1 text-xs text-[#C2590A] disabled:opacity-50"
+                            >
                               Ausente
                             </button>
                           )}
-                          <button type="button" disabled={operandoId === c.id} onClick={() => acionarChamada(c.id, "CANCELAR")} className="rounded-md border border-[#F7C7C7] px-2 py-1 text-xs text-[#C62828]">
+                          <button
+                            type="button"
+                            disabled={operandoId !== null}
+                            onClick={() => acionarChamada(c.id, "CANCELAR")}
+                            className="rounded-md border border-[#F7C7C7] px-2 py-1 text-xs text-[#C62828] disabled:opacity-50"
+                          >
                             Cancelar
                           </button>
                         </div>
