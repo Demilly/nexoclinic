@@ -37,7 +37,7 @@ export function ProntuariosClient({
   pacientes,
   profissionais,
 }: {
-  pacientes: { id: string; nome: string; tratamentoResumo: string | null }[];
+  pacientes: { id: string; nome: string; tratamentoResumo: string | null; _count?: { prontuarios: number } }[];
   profissionais: { id: string; nome: string; especialidade: string; registroConselho: string | null }[];
 }) {
   const [registros, setRegistros] = useState<Registro[]>([]);
@@ -64,7 +64,7 @@ export function ProntuariosClient({
     setCarregando(true);
     setFeedback(null);
 
-    fetch(`/api/prontuarios?pacienteId=${encodeURIComponent(pacienteId)}`)
+    fetch(`/api/prontuarios?pacienteId=${encodeURIComponent(pacienteId)}`, { cache: "no-store" })
       .then(async (res) => {
         const data = await res.json();
         if (!res.ok) {
@@ -72,7 +72,13 @@ export function ProntuariosClient({
           setRegistros([]);
           return;
         }
-        setRegistros(Array.isArray(data) ? data : []);
+        const lista = Array.isArray(data) ? (data as Registro[]) : [];
+        setRegistros(lista);
+        setAba((abaAtual) => {
+          if (lista.some((r) => r.tipo === abaAtual)) return abaAtual;
+          const primeiroTipo = TIPOS.find((t) => lista.some((r) => r.tipo === t.key))?.key;
+          return primeiroTipo ?? abaAtual;
+        });
       })
       .catch(() => setFeedback({ tipo: "erro", texto: "Erro de rede ao carregar prontuário." }))
       .finally(() => setCarregando(false));
@@ -163,6 +169,7 @@ export function ProntuariosClient({
                   {pacientes.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.nome}
+                      {typeof p._count?.prontuarios === "number" ? ` (${p._count.prontuarios})` : ""}
                     </option>
                   ))}
                 </select>

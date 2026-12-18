@@ -29,7 +29,12 @@ export default async function ProntuariosPage() {
                 }
               : {}),
           },
-          select: { id: true, nome: true, tratamentoResumo: true },
+          select: {
+            id: true,
+            nome: true,
+            tratamentoResumo: true,
+            _count: { select: { prontuarios: { where: { excluidoEm: null } } } },
+          },
           orderBy: { nome: "asc" },
         }),
     prisma.profissional.findMany({
